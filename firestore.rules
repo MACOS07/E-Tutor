@@ -1,0 +1,623 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn() && request.auth.token.email == 'rajmewade0204@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() ||
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isTeacher() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher';
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStr(data.email, 3, 200) &&
+        isStr(data.displayName, 1, 120) &&
+        data.role in ['admin', 'teacher', 'student'] &&
+        data.status in ['active', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isStr(data.email, 3, 200) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCourse(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'code', 'name', 'department', 'totalSemesters', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'code', 'name', 'department', 'totalSemesters', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isStr(data.code, 2, 24) &&
+        isStr(data.name, 2, 140) &&
+        isStr(data.department, 2, 100) &&
+        data.totalSemesters is int && data.totalSemesters >= 1 && data.totalSemesters <= 12 &&
+        data.status in ['active', 'archived'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClassSection(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'name', 'courseId', 'semester', 'section', 'academicYear', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'name', 'courseId', 'semester', 'section', 'academicYear', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isStr(data.name, 2, 80) &&
+        isValidId(data.courseId) &&
+        data.semester is int && data.semester >= 1 && data.semester <= 12 &&
+        isStr(data.section, 1, 16) &&
+        isStr(data.academicYear, 4, 20) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'code', 'name', 'courseId', 'classId', 'semester', 'teacherId', 'teacherUid', 'credits', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'code', 'name', 'courseId', 'classId', 'semester', 'teacherId', 'teacherUid', 'credits', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isStr(data.code, 2, 24) &&
+        isStr(data.name, 2, 140) &&
+        isValidId(data.courseId) &&
+        isValidId(data.classId) &&
+        data.semester is int && data.semester >= 1 && data.semester <= 12 &&
+        isValidId(data.teacherId) &&
+        isValidId(data.teacherUid) &&
+        data.credits is int && data.credits >= 1 && data.credits <= 10 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTeacher(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'uid', 'employeeId', 'name', 'department', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'uid', 'employeeId', 'name', 'department', 'qualification', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isValidId(data.uid) &&
+        isStr(data.employeeId, 2, 32) &&
+        isStr(data.name, 2, 120) &&
+        isStr(data.department, 2, 100) &&
+        (!('qualification' in data) || isStr(data.qualification, 0, 120)) &&
+        data.status in ['active', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'uid', 'rollNumber', 'name', 'courseId', 'classId', 'semester', 'section', 'teacherUids', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'uid', 'rollNumber', 'name', 'courseId', 'classId', 'semester', 'section', 'teacherUids', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isValidId(data.uid) &&
+        isStr(data.rollNumber, 2, 32) &&
+        isStr(data.name, 2, 120) &&
+        isValidId(data.courseId) &&
+        isValidId(data.classId) &&
+        data.semester is int && data.semester >= 1 && data.semester <= 12 &&
+        isStr(data.section, 1, 16) &&
+        data.teacherUids is list && data.teacherUids.size() <= 20 &&
+        (data.teacherUids.size() == 0 || isValidId(data.teacherUids[0])) &&
+        data.status in ['active', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSchedule(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'subjectId', 'classId', 'teacherId', 'teacherUid', 'dayOfWeek', 'startTime', 'endTime', 'room', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'subjectId', 'classId', 'teacherId', 'teacherUid', 'dayOfWeek', 'startTime', 'endTime', 'room', 'topic', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isValidId(data.subjectId) &&
+        isValidId(data.classId) &&
+        isValidId(data.teacherId) &&
+        isValidId(data.teacherUid) &&
+        data.dayOfWeek in ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] &&
+        isStr(data.startTime, 4, 10) &&
+        isStr(data.endTime, 4, 10) &&
+        isStr(data.room, 1, 40) &&
+        (!('topic' in data) || isStr(data.topic, 0, 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'date', 'subjectId', 'classId', 'studentId', 'studentUid', 'teacherUid', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'date', 'subjectId', 'classId', 'studentId', 'studentUid', 'teacherUid', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isStr(data.date, 8, 20) &&
+        isValidId(data.subjectId) &&
+        isValidId(data.classId) &&
+        isValidId(data.studentId) &&
+        isValidId(data.studentUid) &&
+        isValidId(data.teacherUid) &&
+        data.status in ['Present', 'Absent'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTest(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'title', 'subjectId', 'classId', 'teacherId', 'teacherUid', 'date', 'startTime', 'durationMinutes', 'totalMarks', 'published', 'resultsPublished', 'allowRetake', 'questions', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'title', 'subjectId', 'classId', 'teacherId', 'teacherUid', 'date', 'startTime', 'durationMinutes', 'totalMarks', 'published', 'resultsPublished', 'allowRetake', 'questions', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isStr(data.title, 2, 160) &&
+        isValidId(data.subjectId) &&
+        isValidId(data.classId) &&
+        isValidId(data.teacherId) &&
+        isValidId(data.teacherUid) &&
+        isStr(data.date, 8, 20) &&
+        isStr(data.startTime, 4, 10) &&
+        data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 300 &&
+        data.totalMarks is int && data.totalMarks >= 1 && data.totalMarks <= 1000 &&
+        data.published is bool &&
+        data.resultsPublished is bool &&
+        data.allowRetake is bool &&
+        data.questions is list && data.questions.size() <= 50 &&
+        (data.questions.size() == 0 || data.questions[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTestAttempt(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'testId', 'subjectId', 'studentId', 'studentUid', 'teacherUid', 'answers', 'score', 'totalMarks', 'percentage', 'status', 'submittedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'testId', 'subjectId', 'studentId', 'studentUid', 'teacherUid', 'answers', 'score', 'totalMarks', 'percentage', 'status', 'feedback', 'submittedAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isValidId(data.testId) &&
+        isValidId(data.subjectId) &&
+        isValidId(data.studentId) &&
+        isValidId(data.studentUid) &&
+        isValidId(data.teacherUid) &&
+        data.answers is map && data.answers.size() <= 50 &&
+        data.score is number && data.score >= 0 &&
+        data.totalMarks is number && data.totalMarks >= 1 &&
+        data.percentage is number && data.percentage >= 0 && data.percentage <= 100 &&
+        data.status in ['submitted', 'graded'] &&
+        (!('feedback' in data) || isStr(data.feedback, 0, 500)) &&
+        data.submittedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAssignment(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'title', 'description', 'subjectId', 'classId', 'teacherId', 'teacherUid', 'deadline', 'maxMarks', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'title', 'description', 'subjectId', 'classId', 'teacherId', 'teacherUid', 'deadline', 'maxMarks', 'attachmentUrl', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isStr(data.title, 2, 160) &&
+        isStr(data.description, 2, 2000) &&
+        isValidId(data.subjectId) &&
+        isValidId(data.classId) &&
+        isValidId(data.teacherId) &&
+        isValidId(data.teacherUid) &&
+        isStr(data.deadline, 8, 24) &&
+        data.maxMarks is int && data.maxMarks >= 1 && data.maxMarks <= 500 &&
+        (!('attachmentUrl' in data) || isStr(data.attachmentUrl, 0, 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'assignmentId', 'studentId', 'studentUid', 'teacherUid', 'submissionText', 'status', 'submittedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'assignmentId', 'studentId', 'studentUid', 'teacherUid', 'submissionText', 'fileUrl', 'status', 'marks', 'feedback', 'submittedAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isValidId(data.assignmentId) &&
+        isValidId(data.studentId) &&
+        isValidId(data.studentUid) &&
+        isValidId(data.teacherUid) &&
+        isStr(data.submissionText, 1, 3000) &&
+        (!('fileUrl' in data) || isStr(data.fileUrl, 0, 500)) &&
+        data.status in ['pending', 'completed', 'graded'] &&
+        (!('marks' in data) || (data.marks is number && data.marks >= 0 && data.marks <= 500)) &&
+        (!('feedback' in data) || isStr(data.feedback, 0, 600)) &&
+        data.submittedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudyMaterial(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'title', 'subjectId', 'classId', 'teacherId', 'teacherUid', 'type', 'url', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'title', 'description', 'subjectId', 'classId', 'teacherId', 'teacherUid', 'type', 'url', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isStr(data.title, 2, 160) &&
+        (!('description' in data) || isStr(data.description, 0, 800)) &&
+        isValidId(data.subjectId) &&
+        isValidId(data.classId) &&
+        isValidId(data.teacherId) &&
+        isValidId(data.teacherUid) &&
+        data.type in ['pdf', 'video', 'link', 'notes'] &&
+        isStr(data.url, 4, 600) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'title', 'content', 'audience', 'authorUid', 'authorName', 'authorRole', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'title', 'content', 'audience', 'authorUid', 'authorName', 'authorRole', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isStr(data.title, 2, 160) &&
+        isStr(data.content, 2, 2000) &&
+        data.audience in ['all', 'teachers', 'students'] &&
+        isValidId(data.authorUid) &&
+        isStr(data.authorName, 1, 120) &&
+        data.authorRole in ['admin', 'teacher'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'institutionId', 'recipientUid', 'audience', 'title', 'message', 'category', 'isRead', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'institutionId', 'recipientUid', 'audience', 'title', 'message', 'category', 'isRead', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.institutionId == 'etutor' &&
+        isValidId(data.recipientUid) &&
+        data.audience in ['all', 'teachers', 'students', 'user'] &&
+        isStr(data.title, 2, 160) &&
+        isStr(data.message, 2, 500) &&
+        data.category in ['test', 'schedule', 'assignment', 'announcement', 'grade'] &&
+        data.isRead is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isBootstrapAdmin();
+      allow create: if isAdmin() && isValidId(adminId) && isValidAdminDoc(incoming()) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isBootstrapAdmin() && isValidId(adminId);
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (isBootstrapAdmin() || existing().uid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(userId) && incoming().uid == request.auth.uid && incoming().role == 'student' && incoming().status == 'active')
+        );
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /courses/{courseId} {
+      allow get: if isSignedIn() && isValidId(courseId);
+      allow list: if isSignedIn() && existing().institutionId == 'etutor';
+      allow create: if isAdmin() && isValidId(courseId) && isValidCourse(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(courseId) && isValidCourse(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'department', 'totalSemesters', 'status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(courseId);
+    }
+
+    match /classes/{classId} {
+      allow get: if isSignedIn() && isValidId(classId);
+      allow list: if isSignedIn() && existing().institutionId == 'etutor';
+      allow create: if isAdmin() && isValidId(classId) && isValidClassSection(incoming()) &&
+        exists(/databases/$(database)/documents/courses/$(incoming().courseId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(classId) && isValidClassSection(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'courseId', 'semester', 'section', 'academicYear', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(classId);
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isSignedIn() && isValidId(subjectId);
+      allow list: if isSignedIn() && existing().institutionId == 'etutor';
+      allow create: if isAdmin() && isValidId(subjectId) && isValidSubject(incoming()) &&
+        exists(/databases/$(database)/documents/courses/$(incoming().courseId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(subjectId) && isValidSubject(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'courseId', 'classId', 'semester', 'teacherId', 'teacherUid', 'credits', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(subjectId);
+    }
+
+    match /teachers/{teacherId} {
+      allow get: if isSignedIn() && isValidId(teacherId);
+      allow list: if isSignedIn() && existing().institutionId == 'etutor';
+      allow create: if isAdmin() && isValidId(teacherId) && isValidTeacher(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(teacherId) && isValidTeacher(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(existing().uid) && incoming().diff(existing()).affectedKeys().hasOnly(['qualification', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(teacherId);
+    }
+
+    match /students/{studentId} {
+      allow get: if isSignedIn() && isValidId(studentId) && (isAdmin() || isTeacher() || existing().uid == request.auth.uid);
+      allow list: if isSignedIn() && (isBootstrapAdmin() || existing().uid == request.auth.uid || request.auth.uid in existing().teacherUids);
+      allow create: if isSignedIn() && isValidId(studentId) && isValidStudent(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().uid == request.auth.uid);
+      allow update: if isAdmin() && isValidId(studentId) && isValidStudent(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['rollNumber', 'name', 'courseId', 'classId', 'semester', 'section', 'teacherUids', 'status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(studentId);
+    }
+
+    match /schedules/{scheduleId} {
+      allow get: if isSignedIn() && isValidId(scheduleId);
+      allow list: if isSignedIn() && existing().institutionId == 'etutor';
+      allow create: if isSignedIn() && isValidId(scheduleId) && isValidSchedule(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacher() && incoming().teacherUid == request.auth.uid));
+      allow update: if isSignedIn() && isValidId(scheduleId) && isValidSchedule(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isTeacher() && existing().teacherUid == request.auth.uid && incoming().teacherUid == existing().teacherUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['dayOfWeek', 'startTime', 'endTime', 'room', 'topic', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(scheduleId) && (isAdmin() || (isTeacher() && existing().teacherUid == request.auth.uid));
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isSignedIn() && isValidId(attendanceId) &&
+        (isAdmin() || existing().studentUid == request.auth.uid || existing().teacherUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isBootstrapAdmin() || existing().studentUid == request.auth.uid || existing().teacherUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(attendanceId) && isValidAttendance(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacher() && incoming().teacherUid == request.auth.uid));
+      allow update: if isSignedIn() && isValidId(attendanceId) && isValidAttendance(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().teacherUid == existing().teacherUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isTeacher() && existing().teacherUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(attendanceId);
+    }
+
+    match /tests/{testId} {
+      allow get: if isSignedIn() && isValidId(testId) &&
+        (isAdmin() || existing().teacherUid == request.auth.uid || existing().published == true);
+      allow list: if isSignedIn() &&
+        (isBootstrapAdmin() || existing().teacherUid == request.auth.uid || existing().published == true);
+      allow create: if isSignedIn() && isValidId(testId) && isValidTest(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacher() && incoming().teacherUid == request.auth.uid));
+      allow update: if isSignedIn() && isValidId(testId) && isValidTest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().teacherUid == existing().teacherUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isTeacher() && existing().teacherUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'startTime', 'durationMinutes', 'totalMarks', 'published', 'resultsPublished', 'allowRetake', 'questions', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(testId) &&
+        (isAdmin() || (isTeacher() && existing().teacherUid == request.auth.uid));
+    }
+
+    match /test_attempts/{attemptId} {
+      allow get: if isSignedIn() && isValidId(attemptId) &&
+        (isAdmin() || existing().studentUid == request.auth.uid || existing().teacherUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isBootstrapAdmin() || existing().studentUid == request.auth.uid || existing().teacherUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(attemptId) && isValidTestAttempt(incoming()) &&
+        exists(/databases/$(database)/documents/tests/$(incoming().testId)) &&
+        incoming().studentUid == request.auth.uid &&
+        incoming().status == 'submitted' &&
+        incoming().submittedAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(attemptId) && isValidTestAttempt(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().testId == existing().testId &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().teacherUid == existing().teacherUid &&
+        incoming().submittedAt == existing().submittedAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isTeacher() && existing().teacherUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['feedback', 'status', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(attemptId);
+    }
+
+    match /assignments/{assignmentId} {
+      allow get: if isSignedIn() && isValidId(assignmentId);
+      allow list: if isSignedIn() && existing().institutionId == 'etutor';
+      allow create: if isSignedIn() && isValidId(assignmentId) && isValidAssignment(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacher() && incoming().teacherUid == request.auth.uid));
+      allow update: if isSignedIn() && isValidId(assignmentId) && isValidAssignment(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().teacherUid == existing().teacherUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isTeacher() && existing().teacherUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'deadline', 'maxMarks', 'attachmentUrl', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(assignmentId) &&
+        (isAdmin() || (isTeacher() && existing().teacherUid == request.auth.uid));
+    }
+
+    match /submissions/{submissionId} {
+      allow get: if isSignedIn() && isValidId(submissionId) &&
+        (isAdmin() || existing().studentUid == request.auth.uid || existing().teacherUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isBootstrapAdmin() || existing().studentUid == request.auth.uid || existing().teacherUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(submissionId) && isValidSubmission(incoming()) &&
+        exists(/databases/$(database)/documents/assignments/$(incoming().assignmentId)) &&
+        incoming().studentUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        !('marks' in incoming()) &&
+        incoming().submittedAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(submissionId) && isValidSubmission(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().assignmentId == existing().assignmentId &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().teacherUid == existing().teacherUid &&
+        incoming().submittedAt == existing().submittedAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isTeacher() && existing().teacherUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'marks', 'feedback', 'updatedAt'])) ||
+          (existing().studentUid == request.auth.uid && existing().status == 'pending' &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['submissionText', 'fileUrl', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(submissionId);
+    }
+
+    match /study_materials/{materialId} {
+      allow get: if isSignedIn() && isValidId(materialId);
+      allow list: if isSignedIn() && existing().institutionId == 'etutor';
+      allow create: if isSignedIn() && isValidId(materialId) && isValidStudyMaterial(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacher() && incoming().teacherUid == request.auth.uid));
+      allow update: if isSignedIn() && isValidId(materialId) && isValidStudyMaterial(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().teacherUid == existing().teacherUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isTeacher() && existing().teacherUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'type', 'url', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(materialId) &&
+        (isAdmin() || (isTeacher() && existing().teacherUid == request.auth.uid));
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId);
+      allow list: if isSignedIn() && existing().institutionId == 'etutor';
+      allow create: if isSignedIn() && isValidId(announcementId) && isValidAnnouncement(incoming()) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        ((isAdmin() && incoming().authorRole == 'admin') || (isTeacher() && incoming().authorRole == 'teacher'));
+      allow update: if isSignedIn() && isValidId(announcementId) && isValidAnnouncement(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (existing().authorUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'audience', 'updatedAt'])));
+      allow delete: if isSignedIn() && isValidId(announcementId) && (isAdmin() || existing().authorUid == request.auth.uid);
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) &&
+        (isAdmin() || existing().recipientUid == request.auth.uid || existing().audience == 'all');
+      allow list: if isSignedIn() &&
+        (isBootstrapAdmin() || existing().recipientUid == request.auth.uid || existing().audience == 'all');
+      allow create: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isTeacher());
+      allow update: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (existing().recipientUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])));
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+  }
+}

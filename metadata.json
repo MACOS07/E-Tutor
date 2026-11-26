@@ -1,0 +1,6 @@
+{
+  "name": "E-Tutor Academic Portal",
+  "description": "E-Tutor is a role-based teacher, student, and academic monitoring platform with online MCQ examinations, attendance tracking, lecture resources, assignments, and analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
